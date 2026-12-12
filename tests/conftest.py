@@ -46,15 +46,19 @@ def build_parsed(
     *,
     consumption: Value = 0.25,
     production: Value = 0.1,
+    has_production: bool = True,
 ) -> ParsedPndData:
-    """Build parser output for full local days; None marks an invalid quarter."""
+    """Build parser output for full local days; None marks an invalid quarter.
+
+    Without production the -A report is absent, as for a point with no supply.
+    """
     intervals: list[IntervalRecord] = []
     slots: dict[str, list[tuple[Any, Any, str]]] = {"+A": [], "-A": []}
     for day in days:
         for index, start in enumerate(sorted(day_grid(day))):
             end = start + QUARTER
             cons = _value(consumption, day, index)
-            prod = _value(production, day, index)
+            prod = _value(production, day, index) if has_production else None
             intervals.append(
                 IntervalRecord(
                     start_time=start,
@@ -66,8 +70,11 @@ def build_parsed(
                 )
             )
             slots["+A"].append((start, end, "valid" if cons is not None else "placeholder"))
-            slots["-A"].append((start, end, "valid" if prod is not None else "placeholder"))
-    return ParsedPndData(intervals=intervals, raw_slots=slots, has_production=True)
+            if has_production:
+                slots["-A"].append((start, end, "valid" if prod is not None else "placeholder"))
+    if not has_production:
+        del slots["-A"]
+    return ParsedPndData(intervals=intervals, raw_slots=slots, has_production=has_production)
 
 
 def mock_pipeline(coordinator: CezPndCoordinator, parsed: ParsedPndData) -> None:

@@ -42,6 +42,8 @@ async def test_no_dates_refreshes_yesterday(hass, setup_entry) -> None:
         {"date_range": "01.12.2026 - 02.12.2026", "end_date": "2026-12-02"},
         {"end_date": "2026-12-02"},
         {"date_range": "01.01.2026 - 01.12.2026"},
+        # get_intervals reads two whole months; fetch_data keeps its 60-day limit.
+        {"start_date": "2026-07-01", "end_date": "2026-08-31"},
     ],
 )
 async def test_invalid_ranges_are_rejected(hass, setup_entry, data) -> None:

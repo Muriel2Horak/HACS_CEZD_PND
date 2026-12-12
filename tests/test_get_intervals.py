@@ -134,6 +134,70 @@ async def test_incomplete_stored_day_is_left_to_the_retry_schedule(hass, setup_e
     assert response["days"][0]["complete"] is False
 
 
+async def test_fetch_false_reads_only_the_store(hass, setup_entry) -> None:
+    """fetch: false never contacts PND, even for days that were never stored."""
+    coordinator = _coordinator(setup_entry)
+    await _store_days(coordinator, [YESTERDAY])
+
+    with patch.object(coordinator, "async_fetch_range", AsyncMock()) as fetch:
+        response = await _call(
+            hass, start_date="2026-11-01", end_date="2026-12-31", fetch=False
+        )
+
+    fetch.assert_not_called()
+    assert response["fetched"] is False
+    assert response["fetch_error"] is None
+    assert len(response["days"]) == 61
+    stored = [day["date"] for day in response["days"] if day["fetched_at"]]
+    assert stored == ["2026-12-11"]
+
+
+async def test_two_whole_months_are_served_and_downloaded_in_two_parts(hass, setup_entry) -> None:
+    """62 days fit one call; downloads stay within the fetch_data limit."""
+    coordinator = _coordinator(setup_entry)
+
+    with patch.object(coordinator, "async_fetch_range", AsyncMock()) as fetch:
+        response = await _call(hass, start_date="2026-07-01", end_date="2026-08-31")
+
+    assert [call.args for call in fetch.await_args_list] == [
+        ("01.07.2026 - 30.08.2026",),
+        ("31.08.2026 - 31.08.2026",),
+    ]
+    assert response["fetched"] is True
+    assert len(response["days"]) == 62
+    assert len(response["intervals"]) == 62 * 96
+
+
+async def test_point_without_supply_returns_null_production(hass, setup_entry) -> None:
+    """Without a -A profile supply is unknown (null), never 0."""
+    coordinator = _coordinator(setup_entry)
+    mock_pipeline(coordinator, build_parsed([YESTERDAY], has_production=False))
+    await coordinator.async_fetch_range("11.12.2026 - 11.12.2026")
+
+    response = await _call(hass, fetch=False)
+
+    assert response["has_production"] is False
+    assert {item["production_kwh"] for item in response["intervals"]} == {None}
+    assert {item["production_kw"] for item in response["intervals"]} == {None}
+    assert response["days"][0]["production_count"] == 0
+    assert response["days"][0]["complete"] is True
+
+
+async def test_quarter_sums_match_the_hourly_statistic_input(hass, setup_entry) -> None:
+    """The four stored quarters of an hour add up to what the importer sums."""
+    coordinator = _coordinator(setup_entry)
+    values = [0.0123, 0.4567, 0.0001, 1.2345]
+    mock_pipeline(coordinator, build_parsed([YESTERDAY], consumption=lambda d, i: values[i % 4]))
+    await coordinator.async_fetch_range("11.12.2026 - 11.12.2026")
+
+    imported = coordinator.stats_manager.async_import.await_args.args[0].intervals
+    response = await _call(hass, fetch=False)
+
+    first_hour = [item["consumption_kwh"] for item in response["intervals"][:4]]
+    assert first_hour == [record.consumption_kwh for record in imported[:4]]
+    assert round(sum(first_hour), 4) == 1.7036
+
+
 async def test_refresh_downloads_stored_days_again(hass, setup_entry) -> None:
     """refresh: true downloads the whole past part of the range."""
     coordinator = _coordinator(setup_entry)
@@ -179,7 +243,9 @@ async def test_failed_refresh_raises(hass, setup_entry) -> None:
     [
         ({"date_range": "01.12.2026 - 02.12.2026", "start_date": "2026-12-01"}, "ne obojí"),
         ({"start_date": "2026-12-01"}, "datum od i datum do"),
-        ({"date_range": "01.12.2026 - 05.02.2027"}, "60 dní"),
+        ({"date_range": "01.07.2026 - 01.09.2026"}, "61 dní"),
+        ({"start_date": "2026-07-01", "end_date": "2026-09-01"}, "61 dní"),
+        ({"fetch": False, "refresh": True}, "nelze použít"),
         ({"date_range": "02.12.2026 - 01.12.2026"}, "nesmí být po"),
         ({"date_range": "2026-12-01"}, "Neplatný formát"),
         ({"ean": "123"}, "18 číslic"),
