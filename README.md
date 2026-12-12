@@ -13,7 +13,7 @@ Nativní HACS integrace pro Home Assistant (vyvinuto pro **Home Assistant 2026.1
 ## Novinky ve verzi 1.1.11-mh.1 (fork)
 
 - Trvalé úložiště 15minutových intervalů odběru a dodávky (400 dní, přežije restart).
-- Služba `cez_pnd.get_intervals` vrací čtvrthodiny v kWh a průměrném kW s časem začátku v UTC i místním čase; dny, které ještě nejsou uložené, stáhne z PND.
+- Služba `cez_pnd.get_intervals` vrací čtvrthodiny v kWh a průměrném kW s časem začátku v UTC i místním čase, až za dva celé měsíce; dny, které ještě nejsou uložené, stáhne z PND, nebo s `fetch: false` čte jen úložiště.
 - Událost `cez_pnd_intervals_updated` po každém úspěšném stažení.
 - Senzory **Čtvrthodinová spotřeba** a **Čtvrthodinová výroba** s čtvrthodinami posledního dne v atributech.
 - Automatické testy (`pytest`) včetně dnů změny času; v ostatním se chování shoduje s 1.1.11.
