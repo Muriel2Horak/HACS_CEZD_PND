@@ -8,6 +8,16 @@ Nativní HACS integrace pro Home Assistant (vyvinuto pro **Home Assistant 2026.1
 
 ![Logo integrace](custom_components/cez_pnd/brand/logo.png)
 
+> **Fork.** Tento repozitář je fork integrace [igracek/HACS_CEZD_PND](https://github.com/igracek/HACS_CEZD_PND) (autor igracek, licence MIT). Navíc ukládá 15minutová data, nabízí službu `cez_pnd.get_intervals`, událost `cez_pnd_intervals_updated` a senzory čtvrthodin (viz [Čtvrthodinová data](#-čtvrthodinová-data)). Verze forku mají příponu `-mh.N`; doména zůstává `cez_pnd`, fork tedy nahrazuje původní instalaci.
+
+## Novinky ve verzi 1.1.11-mh.1 (fork)
+
+- Trvalé úložiště 15minutových intervalů odběru a dodávky (400 dní, přežije restart).
+- Služba `cez_pnd.get_intervals` vrací čtvrthodiny v kWh a průměrném kW s časem začátku v UTC i místním čase; dny, které ještě nejsou uložené, stáhne z PND.
+- Událost `cez_pnd_intervals_updated` po každém úspěšném stažení.
+- Senzory **Čtvrthodinová spotřeba** a **Čtvrthodinová výroba** s čtvrthodinami posledního dne v atributech.
+- Automatické testy (`pytest`) včetně dnů změny času; v ostatním se chování shoduje s 1.1.11.
+
 ## Novinky ve verzi 1.1.11 (kandidát k vydání)
 
 - [Oprava #9](https://github.com/igracek/HACS_CEZD_PND/issues/9): opakovaný import staršího okna zahrne poslední UTC hodinu i v dotazu na Recorder. Následující součty se posunou jen o skutečnou změnu energie/nákladů, nikoli o poslední hodinu navíc. Již poškozené součty samotná aktualizace neopraví; po kontrole historie je nutné nativně znovu stáhnout rozsah od posledního správného dne až po poslední uložený den.
