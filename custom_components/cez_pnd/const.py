@@ -159,11 +159,17 @@ SERVICE_FETCH_DATA: Final = "fetch_data"
 SERVICE_TEST_EXPORT_SCENARIOS: Final = "test_export_scenarios"
 SERVICE_RECALCULATE_COSTS: Final = "recalculate_costs"
 SERVICE_REBUILD_TOTAL_COSTS: Final = "rebuild_total_costs"
+SERVICE_GET_INTERVALS: Final = "get_intervals"
 ATTR_DATE_RANGE: Final = "date_range"
 ATTR_EAN: Final = "ean"
 ATTR_START_DATE: Final = "start_date"
 ATTR_END_DATE: Final = "end_date"
 ATTR_DRY_RUN: Final = "dry_run"
+ATTR_REFRESH: Final = "refresh"
+
+# Quarter-hour intervals (persistent store, sensors and event)
+EVENT_INTERVALS_UPDATED: Final = "cez_pnd_intervals_updated"
+INTERVAL_RETENTION_DAYS: Final = 400
 
 
 def mask_ean(ean: str) -> str:

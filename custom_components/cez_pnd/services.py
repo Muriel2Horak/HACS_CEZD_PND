@@ -18,14 +18,17 @@ from .const import (
     ATTR_DRY_RUN,
     ATTR_EAN,
     ATTR_END_DATE,
+    ATTR_REFRESH,
     ATTR_START_DATE,
     DOMAIN,
     SERVICE_FETCH_DATA,
+    SERVICE_GET_INTERVALS,
     SERVICE_RECALCULATE_COSTS,
     SERVICE_REBUILD_TOTAL_COSTS,
     SERVICE_TEST_EXPORT_SCENARIOS,
 )
 from .coordinator import CezPndCoordinator, GLOBAL_BROWSER_SEMAPHORE
+from .coverage import ZONE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,6 +48,12 @@ RECALCULATE_COSTS_SCHEMA = vol.Schema({
 
 REBUILD_TOTAL_COSTS_SCHEMA = RECALCULATE_COSTS_SCHEMA
 
+GET_INTERVALS_SCHEMA = FETCH_DATA_SCHEMA.extend({
+    vol.Optional(ATTR_REFRESH, default=False): cv.boolean,
+})
+
+_DATE_RANGE_PATTERN = re.compile(r"^(\d{2}\.\d{2}\.\d{4})\s*-\s*(\d{2}\.\d{2}\.\d{4})$")
+
 
 def validate_ean(ean: str) -> None:
     """Validate that EAN contains exactly 18 digits."""
@@ -57,7 +66,7 @@ def validate_date_range(date_range_str: str) -> None:
     if not date_range_str or not str(date_range_str).strip():
         raise ServiceValidationError("Parametr 'date_range' nesmí být prázdný.")
 
-    match = re.match(r"^(\d{2}\.\d{2}\.\d{4})\s*-\s*(\d{2}\.\d{2}\.\d{4})$", date_range_str.strip())
+    match = _DATE_RANGE_PATTERN.match(date_range_str.strip())
     if not match:
         raise ServiceValidationError(
             f"Neplatný formát období '{date_range_str}'. Očekává se formát 'DD.MM.YYYY - DD.MM.YYYY'."
@@ -78,6 +87,33 @@ def validate_date_range(date_range_str: str) -> None:
         raise ServiceValidationError(
             f"Rozsah období nesmí překročit 60 dní (zadáno {days_diff} dní)."
         )
+
+
+def _resolve_date_range(call: ServiceCall) -> str | None:
+    """Return the validated 'DD.MM.YYYY - DD.MM.YYYY' range, or None for yesterday."""
+    date_range = call.data.get(ATTR_DATE_RANGE)
+    start_date: date | None = call.data.get(ATTR_START_DATE)
+    end_date: date | None = call.data.get(ATTR_END_DATE)
+
+    if date_range is not None and (start_date is not None or end_date is not None):
+        raise ServiceValidationError("Zadejte buď datum od/do, nebo původní textové období, ne obojí.")
+    if (start_date is None) != (end_date is None):
+        raise ServiceValidationError("Pro vlastní období vyplňte datum od i datum do.")
+    if start_date is not None and end_date is not None:
+        date_range = f"{start_date:%d.%m.%Y} - {end_date:%d.%m.%Y}"
+
+    if date_range is not None:
+        validate_date_range(date_range)
+    return date_range
+
+
+def _range_bounds(date_range: str) -> tuple[date, date]:
+    """Return first and last day of an already validated range."""
+    match = _DATE_RANGE_PATTERN.match(date_range.strip())
+    if match is None:
+        raise ServiceValidationError(f"Neplatný formát období '{date_range}'.")
+    first, last = (datetime.strptime(value, "%d.%m.%Y").date() for value in match.groups())
+    return first, last
 
 
 def _get_coordinator(hass: HomeAssistant, call: ServiceCall) -> CezPndCoordinator:
@@ -120,24 +156,29 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if target_ean:
             validate_ean(target_ean)
         coordinator = _get_coordinator(hass, call)
-        date_range = call.data.get(ATTR_DATE_RANGE)
-        start_date: date | None = call.data.get(ATTR_START_DATE)
-        end_date: date | None = call.data.get(ATTR_END_DATE)
-
-        if date_range is not None and (start_date is not None or end_date is not None):
-            raise ServiceValidationError("Zadejte buď datum od/do, nebo původní textové období, ne obojí.")
-        if (start_date is None) != (end_date is None):
-            raise ServiceValidationError("Pro vlastní období vyplňte datum od i datum do.")
-        if start_date is not None and end_date is not None:
-            date_range = f"{start_date:%d.%m.%Y} - {end_date:%d.%m.%Y}"
+        date_range = _resolve_date_range(call)
 
         if date_range is not None:
-            validate_date_range(date_range)
             _LOGGER.info("Executing manual fetch_data for EAN %s with custom range '%s'", coordinator.masked_ean, date_range)
             await coordinator.async_fetch_range(date_range)
         else:
             _LOGGER.info("Executing manual refresh of yesterday's data for EAN %s", coordinator.masked_ean)
             await coordinator.async_request_refresh()
+
+    async def handle_get_intervals(call: ServiceCall) -> Dict[str, Any]:
+        """Return stored 15-minute intervals, downloading days that were never stored."""
+        target_ean = call.data.get(ATTR_EAN)
+        if target_ean:
+            validate_ean(target_ean)
+        coordinator = _get_coordinator(hass, call)
+        date_range = _resolve_date_range(call)
+        if date_range is None:
+            first = last = datetime.now(ZONE).date() - timedelta(days=1)
+        else:
+            first, last = _range_bounds(date_range)
+        return await coordinator.async_get_intervals(
+            first, last, refresh=call.data[ATTR_REFRESH]
+        )
 
     async def handle_test_export_scenarios(call: ServiceCall) -> Dict[str, Any]:
         """Probe selector variants without importing any statistics."""
@@ -205,6 +246,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             handle_fetch_data,
             schema=FETCH_DATA_SCHEMA,
         )
+    if not hass.services.has_service(DOMAIN, SERVICE_GET_INTERVALS):
+        async_register_admin_service(
+            hass,
+            DOMAIN,
+            SERVICE_GET_INTERVALS,
+            handle_get_intervals,
+            schema=GET_INTERVALS_SCHEMA,
+            supports_response=SupportsResponse.ONLY,
+        )
     if not hass.services.has_service(DOMAIN, SERVICE_TEST_EXPORT_SCENARIOS):
         async_register_admin_service(
             hass,
@@ -248,6 +298,8 @@ async def async_unload_services(hass: HomeAssistant) -> None:
     if not has_active_entries:
         if hass.services.has_service(DOMAIN, SERVICE_FETCH_DATA):
             hass.services.async_remove(DOMAIN, SERVICE_FETCH_DATA)
+        if hass.services.has_service(DOMAIN, SERVICE_GET_INTERVALS):
+            hass.services.async_remove(DOMAIN, SERVICE_GET_INTERVALS)
         if hass.services.has_service(DOMAIN, SERVICE_TEST_EXPORT_SCENARIOS):
             hass.services.async_remove(DOMAIN, SERVICE_TEST_EXPORT_SCENARIOS)
         if hass.services.has_service(DOMAIN, SERVICE_RECALCULATE_COSTS):

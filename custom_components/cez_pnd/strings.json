@@ -140,6 +140,32 @@
         }
       }
     },
+    "get_intervals": {
+      "name": "Get quarter-hour data",
+      "description": "Returns 15-minute consumption and supply intervals (kWh and average kW) from the integration's persistent store. Days not stored yet are downloaded from PND first. Unknown quarter-hours are null. Administrators only.",
+      "fields": {
+        "ean": {
+          "name": "EAN code",
+          "description": "Selects the configuration when there are several metering points."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "First day. Without both dates the service returns yesterday."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "Last day (inclusive); maximum range is 60 days."
+        },
+        "date_range": {
+          "name": "Period (text)",
+          "description": "Alternative to the dates in the form DD.MM.YYYY - DD.MM.YYYY. Cannot be combined with start/end date."
+        },
+        "refresh": {
+          "name": "Download again",
+          "description": "Downloads every day before today from PND again, even when it is already stored."
+        }
+      }
+    },
     "test_export_scenarios": {
       "name": "Test PND export scenarios",
       "description": "Probe safe export identifier variants without importing statistics. Administrator only.",

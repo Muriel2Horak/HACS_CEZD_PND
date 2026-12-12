@@ -22,6 +22,44 @@ fetch_data:
       selector:
         date:
 
+get_intervals:
+  name: Načíst čtvrthodinová data
+  description: Vrátí 15minutové intervaly odběru a dodávky (kWh a průměrné kW) z trvalého úložiště integrace. Dny, které v úložišti ještě nejsou, nejdřív stáhne z PND. Neznámé čtvrthodiny vrací jako null. Pouze pro správce.
+  fields:
+    ean:
+      name: EAN kód
+      description: Výběr konfigurace při více odběrných místech.
+      required: false
+      example: "859182400123456789"
+      selector:
+        text:
+    start_date:
+      name: Datum od
+      description: První den. Bez obou dat služba vrátí včerejšek.
+      required: false
+      selector:
+        date:
+    end_date:
+      name: Datum do
+      description: Poslední den (včetně); maximální rozsah je 60 dní.
+      required: false
+      selector:
+        date:
+    date_range:
+      name: Období (text)
+      description: Alternativa k datům ve tvaru DD.MM.YYYY - DD.MM.YYYY. Nelze kombinovat s datem od/do.
+      required: false
+      example: "01.12.2026 - 11.12.2026"
+      selector:
+        text:
+    refresh:
+      name: Stáhnout znovu
+      description: Stáhne z PND znovu všechny dny před dneškem, i když už v úložišti jsou.
+      required: false
+      default: false
+      selector:
+        boolean:
+
 test_export_scenarios:
   name: Otestovat scénáře exportu PND
   description: Bez zápisu do statistik prověří bezpečné varianty identifikace exportu. Vrací pouze stavové kódy bez EAN, ELM a přihlašovacích údajů. Tuto službu mohou volat pouze administrátoři.
