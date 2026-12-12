@@ -141,7 +141,7 @@
     },
     "get_intervals": {
       "name": "Get quarter-hour data",
-      "description": "Returns 15-minute consumption and supply intervals (kWh and average kW) from the integration's persistent store. Days not stored yet are downloaded from PND first. Unknown quarter-hours are null. Administrators only.",
+      "description": "Returns 15-minute consumption and supply intervals (kWh and average kW) from the integration's persistent store. Days not stored yet are downloaded from PND first (can be switched off). Unknown quarter-hours are null. Administrators only.",
       "fields": {
         "ean": {
           "name": "EAN code",
@@ -153,11 +153,15 @@
         },
         "end_date": {
           "name": "End date",
-          "description": "Last day (inclusive); maximum range is 60 days."
+          "description": "Last day (inclusive); at most 62 days, i.e. two whole months."
         },
         "date_range": {
           "name": "Period (text)",
           "description": "Alternative to the dates in the form DD.MM.YYYY - DD.MM.YYYY. Cannot be combined with start/end date."
+        },
+        "fetch": {
+          "name": "Download missing days",
+          "description": "When off, the service reads only the store, downloads nothing and answers at once."
         },
         "refresh": {
           "name": "Download again",

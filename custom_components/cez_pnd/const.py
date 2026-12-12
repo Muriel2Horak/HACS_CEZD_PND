@@ -166,10 +166,15 @@ ATTR_START_DATE: Final = "start_date"
 ATTR_END_DATE: Final = "end_date"
 ATTR_DRY_RUN: Final = "dry_run"
 ATTR_REFRESH: Final = "refresh"
+ATTR_FETCH: Final = "fetch"
 
 # Quarter-hour intervals (persistent store, sensors and event)
 EVENT_INTERVALS_UPDATED: Final = "cez_pnd_intervals_updated"
 INTERVAL_RETENTION_DAYS: Final = 400
+# get_intervals reads up to 62 calendar days (two whole months); downloads are
+# split into ranges fetch_data accepts (end - start <= 60 days).
+INTERVALS_MAX_DAY_SPAN: Final = 61
+FETCH_MAX_DAY_SPAN: Final = 60
 
 
 def mask_ean(ean: str) -> str:

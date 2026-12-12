@@ -141,7 +141,7 @@
     },
     "get_intervals": {
       "name": "Načíst čtvrthodinová data",
-      "description": "Vrátí 15minutové intervaly odběru a dodávky (kWh a průměrné kW) z trvalého úložiště integrace. Dny, které v úložišti ještě nejsou, nejdřív stáhne z PND. Neznámé čtvrthodiny vrací jako null. Pouze pro správce.",
+      "description": "Vrátí 15minutové intervaly odběru a dodávky (kWh a průměrné kW) z trvalého úložiště integrace. Dny, které v úložišti ještě nejsou, nejdřív stáhne z PND (lze vypnout). Neznámé čtvrthodiny vrací jako null. Pouze pro správce.",
       "fields": {
         "ean": {
           "name": "EAN kód",
@@ -153,11 +153,15 @@
         },
         "end_date": {
           "name": "Datum do",
-          "description": "Poslední den (včetně); maximální rozsah je 60 dní."
+          "description": "Poslední den (včetně); rozsah nejvýše 62 dní, tedy dva celé měsíce."
         },
         "date_range": {
           "name": "Období (text)",
           "description": "Alternativa k datům ve tvaru DD.MM.YYYY - DD.MM.YYYY. Nelze kombinovat s datem od/do."
+        },
+        "fetch": {
+          "name": "Stáhnout chybějící dny",
+          "description": "Když je vypnuto, služba čte jen úložiště, nic nestahuje a odpoví hned."
         },
         "refresh": {
           "name": "Stáhnout znovu",

@@ -215,11 +215,12 @@ Vrací čtvrthodiny z úložiště jako odpověď služby (`response_variable` v
 | Parametr | Popis |
 | :--- | :--- |
 | `ean` | Odběrné místo; nepovinné, je-li nastaveno jediné. |
-| `start_date`, `end_date` | Rozsah dnů (včetně), nejvýše 60 dní. Bez obou dat služba vrátí včerejšek. |
+| `start_date`, `end_date` | Rozsah dnů (včetně), nejvýše 62 dní, tedy dva celé měsíce. Bez obou dat služba vrátí včerejšek. |
 | `date_range` | Totéž textem `DD.MM.YYYY - DD.MM.YYYY`, stejně jako u `fetch_data`. Nelze kombinovat s daty. |
-| `refresh` | `true` stáhne z PND znovu všechny dny před dneškem, i když už v úložišti jsou. Výchozí `false`. |
+| `fetch` | `false` čte jen úložiště, nic nestahuje a odpoví hned. Výchozí `true`. Pro pravidelné čtení z automatizací a jiných integrací používejte `false`. |
+| `refresh` | `true` stáhne z PND znovu všechny dny před dneškem, i když už v úložišti jsou. Výchozí `false`, nelze kombinovat s `fetch: false`. |
 
-Bez `refresh` služba stáhne z PND jen dny před dneškem, které v úložišti ještě nikdy nebyly, a to jedním souvislým rozsahem. Stažení probíhá stejně jako u `fetch_data`, takže doplní i hodinové statistiky. Neúplné dny, typicky včerejšek brzy ráno, dotahuje integrace sama podle svého plánu opakování. Pokud automatické stažení selže, služba vrátí to, co je v úložišti, a chybu uvede v `fetch_error`. Při `refresh: true` chybu vyhodí.
+S výchozím `fetch: true` služba nejdřív stáhne z PND dny před dneškem, které v úložišti ještě nikdy nebyly. Stahuje souvislý rozsah od prvního do posledního chybějícího dne, nejvýše 61 dní najednou (delší rozsah rozdělí). Stažení probíhá stejně jako u `fetch_data`, takže doplní i hodinové statistiky, a může trvat až 3 minuty. Neúplné dny, typicky včerejšek brzy ráno, dotahuje integrace sama podle svého plánu opakování. Pokud automatické stažení selže, služba vrátí to, co je v úložišti, a chybu uvede v `fetch_error`. Při `refresh: true` chybu vyhodí.
 
 ```yaml
 action: cez_pnd.get_intervals
@@ -257,6 +258,8 @@ Odpověď (zkráceno):
 
 - `intervals` obsahuje celou mřížku každého dne v časovém pořadí, včetně neznámých čtvrthodin s `null`.
 - `*_kw` je průměrný výkon za čtvrthodinu (kWh × 4).
+- Odběrné místo bez dodávky (`has_production: false`) má `production_kwh` a `production_kw` vždy `null`.
+- Čtvrthodiny pocházejí ze stejného zpracování jako hodinové statistiky: hodina se čtyřmi platnými čtvrthodinami má v `cez_pnd:<ean>_consumption` `state` rovný jejich součtu (po zaokrouhlení na 4 desetinná místa).
 - `complete` znamená, že všechny čtvrthodiny odběru jsou platné, a má-li místo dodávku (`has_production`), tak i všechny čtvrthodiny dodávky.
 - Den, který ještě nebyl stažen, má `fetched_at: null` a nulové počty.
 

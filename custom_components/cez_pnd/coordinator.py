@@ -59,6 +59,7 @@ from .const import (
     DEFAULT_SCAN_TIME,
     DOMAIN,
     EVENT_INTERVALS_UPDATED,
+    FETCH_MAX_DAY_SPAN,
     ERR_AUTH,
     ERR_CAPTCHA,
     ERR_ELM_NOT_FOUND,
@@ -888,9 +889,9 @@ class CezPndCoordinator(DataUpdateCoordinator[SyncResult]):
         return bool(self.has_production) or self.interval_store.has_any_production()
 
     async def async_get_intervals(
-        self, first: date, last: date, *, refresh: bool = False
+        self, first: date, last: date, *, fetch: bool = True, refresh: bool = False
     ) -> Dict[str, Any]:
-        """Return stored quarter-hours, downloading past days that are not stored."""
+        """Return stored quarter-hours; optionally download past days not stored yet."""
         await self.interval_store.async_load()
         today = datetime.now(ZONE).date()
         past = [
@@ -901,19 +902,22 @@ class CezPndCoordinator(DataUpdateCoordinator[SyncResult]):
         wanted = past if refresh else [day for day in past if not self.interval_store.has_day(day)]
         fetched = False
         fetch_error: Optional[str] = None
-        if wanted:
-            date_range = f"{min(wanted):%d.%m.%Y} - {max(wanted):%d.%m.%Y}"
-            try:
-                await self.async_fetch_range(date_range)
-                fetched = True
-            except HomeAssistantError as err:
-                if refresh:
-                    raise
-                fetch_error = str(err)
-                _LOGGER.warning(
-                    "PND quarter-hours for EAN %s served from cache; download failed: %s",
-                    self.masked_ean, fetch_error,
-                )
+        if fetch and wanted:
+            chunk_first, end = min(wanted), max(wanted)
+            while chunk_first <= end and fetch_error is None:
+                chunk_last = min(end, chunk_first + timedelta(days=FETCH_MAX_DAY_SPAN))
+                try:
+                    await self.async_fetch_range(f"{chunk_first:%d.%m.%Y} - {chunk_last:%d.%m.%Y}")
+                    fetched = True
+                except HomeAssistantError as err:
+                    if refresh:
+                        raise
+                    fetch_error = str(err)
+                    _LOGGER.warning(
+                        "PND quarter-hours for EAN %s served from cache; download failed: %s",
+                        self.masked_ean, fetch_error,
+                    )
+                chunk_first = chunk_last + timedelta(days=1)
         response = self.interval_store.build_response(
             first, last, has_production=self._interval_has_production()
         )

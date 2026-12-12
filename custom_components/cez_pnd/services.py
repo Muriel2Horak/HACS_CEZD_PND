@@ -18,9 +18,12 @@ from .const import (
     ATTR_DRY_RUN,
     ATTR_EAN,
     ATTR_END_DATE,
+    ATTR_FETCH,
     ATTR_REFRESH,
     ATTR_START_DATE,
     DOMAIN,
+    FETCH_MAX_DAY_SPAN,
+    INTERVALS_MAX_DAY_SPAN,
     SERVICE_FETCH_DATA,
     SERVICE_GET_INTERVALS,
     SERVICE_RECALCULATE_COSTS,
@@ -49,6 +52,7 @@ RECALCULATE_COSTS_SCHEMA = vol.Schema({
 REBUILD_TOTAL_COSTS_SCHEMA = RECALCULATE_COSTS_SCHEMA
 
 GET_INTERVALS_SCHEMA = FETCH_DATA_SCHEMA.extend({
+    vol.Optional(ATTR_FETCH, default=True): cv.boolean,
     vol.Optional(ATTR_REFRESH, default=False): cv.boolean,
 })
 
@@ -61,8 +65,8 @@ def validate_ean(ean: str) -> None:
         raise ServiceValidationError(f"Neplatný formát EAN kódu '{ean}' (musí obsahovat přesně 18 číslic).")
 
 
-def validate_date_range(date_range_str: str) -> None:
-    """Validate date range string format and ensure <= 60 days."""
+def validate_date_range(date_range_str: str, max_days: int = FETCH_MAX_DAY_SPAN) -> None:
+    """Validate date range string format and ensure end - start <= max_days."""
     if not date_range_str or not str(date_range_str).strip():
         raise ServiceValidationError("Parametr 'date_range' nesmí být prázdný.")
 
@@ -83,13 +87,13 @@ def validate_date_range(date_range_str: str) -> None:
         raise ServiceValidationError(f"Počáteční datum {d1_str} nesmí být po koncovém datu {d2_str}.")
 
     days_diff = (d2 - d1).days
-    if days_diff > 60:
+    if days_diff > max_days:
         raise ServiceValidationError(
-            f"Rozsah období nesmí překročit 60 dní (zadáno {days_diff} dní)."
+            f"Rozsah období nesmí překročit {max_days} dní (zadáno {days_diff} dní)."
         )
 
 
-def _resolve_date_range(call: ServiceCall) -> str | None:
+def _resolve_date_range(call: ServiceCall, max_days: int = FETCH_MAX_DAY_SPAN) -> str | None:
     """Return the validated 'DD.MM.YYYY - DD.MM.YYYY' range, or None for yesterday."""
     date_range = call.data.get(ATTR_DATE_RANGE)
     start_date: date | None = call.data.get(ATTR_START_DATE)
@@ -103,7 +107,7 @@ def _resolve_date_range(call: ServiceCall) -> str | None:
         date_range = f"{start_date:%d.%m.%Y} - {end_date:%d.%m.%Y}"
 
     if date_range is not None:
-        validate_date_range(date_range)
+        validate_date_range(date_range, max_days)
     return date_range
 
 
@@ -171,13 +175,15 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         if target_ean:
             validate_ean(target_ean)
         coordinator = _get_coordinator(hass, call)
-        date_range = _resolve_date_range(call)
+        if call.data[ATTR_REFRESH] and not call.data[ATTR_FETCH]:
+            raise ServiceValidationError("Parametr 'refresh' nelze použít s 'fetch: false'.")
+        date_range = _resolve_date_range(call, INTERVALS_MAX_DAY_SPAN)
         if date_range is None:
             first = last = datetime.now(ZONE).date() - timedelta(days=1)
         else:
             first, last = _range_bounds(date_range)
         return await coordinator.async_get_intervals(
-            first, last, refresh=call.data[ATTR_REFRESH]
+            first, last, fetch=call.data[ATTR_FETCH], refresh=call.data[ATTR_REFRESH]
         )
 
     async def handle_test_export_scenarios(call: ServiceCall) -> Dict[str, Any]:
