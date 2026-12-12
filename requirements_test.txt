@@ -1,0 +1,4 @@
+# Test dependencies; pytest-homeassistant-custom-component pins Home Assistant 2026.10.4.
+pytest-homeassistant-custom-component==0.13.375
+selenium==4.49.0
+beautifulsoup4==4.15.0

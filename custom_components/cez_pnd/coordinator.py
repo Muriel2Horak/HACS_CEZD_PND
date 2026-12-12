@@ -1,6 +1,6 @@
 """DataUpdateCoordinator for CEZ Distribuce PND integration."""
 import asyncio
-from datetime import date, datetime, time as dt_time, timedelta
+from datetime import date, datetime, time as dt_time, timedelta, timezone
 import logging
 import os
 import shutil
@@ -58,6 +58,8 @@ from .const import (
     DEFAULT_DEBUG_MODE,
     DEFAULT_SCAN_TIME,
     DOMAIN,
+    EVENT_INTERVALS_UPDATED,
+    FETCH_MAX_DAY_SPAN,
     ERR_AUTH,
     ERR_CAPTCHA,
     ERR_ELM_NOT_FOUND,
@@ -77,6 +79,7 @@ from .models import SyncResult, DailySummary
 from dataclasses import asdict
 from .coverage import assess, ZONE
 from homeassistant.helpers.storage import Store
+from .intervals import PndIntervalStore
 from .parser import PndCsvParser
 from .statistics import PndStatisticsManager
 from .tariff import TariffEvaluator
@@ -566,6 +569,7 @@ class CezPndCoordinator(DataUpdateCoordinator[SyncResult]):
         self.last_complete_summary = None
         self._pending_loaded = False
         self._pending_store = Store(hass, 1, f"{DOMAIN}_pending_{entry.entry_id}")
+        self.interval_store = PndIntervalStore(hass, entry.entry_id)
         self._unsub_partial = None
         self._schedules_stopped = False
         self._range_running = False
@@ -846,6 +850,79 @@ class CezPndCoordinator(DataUpdateCoordinator[SyncResult]):
         self._schedule_partial()
         return status
 
+    async def _async_store_intervals(self, parsed, days, status: str) -> None:
+        """Persist downloaded quarter-hours and announce them; never fail the sync."""
+        try:
+            await self.interval_store.async_load()
+            counts = self.interval_store.merge(
+                parsed.intervals, days, fetched_at=datetime.now(timezone.utc)
+            )
+            await self.interval_store.async_save()
+        except Exception as err:
+            _LOGGER.error(
+                "Storing PND quarter-hour intervals failed for EAN %s: %s",
+                self.masked_ean, type(err).__name__,
+            )
+            return
+        ordered = sorted(set(days))
+        if not ordered:
+            return
+        has_production = self._interval_has_production()
+        self.hass.bus.async_fire(
+            EVENT_INTERVALS_UPDATED,
+            {
+                "entry_id": self.entry.entry_id,
+                "ean": self.ean,
+                "start_date": ordered[0].isoformat(),
+                "end_date": ordered[-1].isoformat(),
+                **counts,
+                "complete_dates": [
+                    day.isoformat() for day in ordered
+                    if self.interval_store.day_complete(day, has_production=has_production)
+                ],
+                "status": status,
+            },
+        )
+
+    def _interval_has_production(self) -> bool:
+        """Return True when supply (-A) quarters are expected for this point."""
+        return bool(self.has_production) or self.interval_store.has_any_production()
+
+    async def async_get_intervals(
+        self, first: date, last: date, *, fetch: bool = True, refresh: bool = False
+    ) -> Dict[str, Any]:
+        """Return stored quarter-hours; optionally download past days not stored yet."""
+        await self.interval_store.async_load()
+        today = datetime.now(ZONE).date()
+        past = [
+            first + timedelta(days=offset)
+            for offset in range((last - first).days + 1)
+            if first + timedelta(days=offset) < today
+        ]
+        wanted = past if refresh else [day for day in past if not self.interval_store.has_day(day)]
+        fetched = False
+        fetch_error: Optional[str] = None
+        if fetch and wanted:
+            chunk_first, end = min(wanted), max(wanted)
+            while chunk_first <= end and fetch_error is None:
+                chunk_last = min(end, chunk_first + timedelta(days=FETCH_MAX_DAY_SPAN))
+                try:
+                    await self.async_fetch_range(f"{chunk_first:%d.%m.%Y} - {chunk_last:%d.%m.%Y}")
+                    fetched = True
+                except HomeAssistantError as err:
+                    if refresh:
+                        raise
+                    fetch_error = str(err)
+                    _LOGGER.warning(
+                        "PND quarter-hours for EAN %s served from cache; download failed: %s",
+                        self.masked_ean, fetch_error,
+                    )
+                chunk_first = chunk_last + timedelta(days=1)
+        response = self.interval_store.build_response(
+            first, last, has_production=self._interval_has_production()
+        )
+        return {"ean": self.ean, **response, "fetched": fetched, "fetch_error": fetch_error}
+
     async def _async_retry_maintenance(self, _now: Optional[datetime] = None) -> None:
         """Retry synchronization after portal maintenance."""
         if self._schedules_stopped:
@@ -947,6 +1024,7 @@ class CezPndCoordinator(DataUpdateCoordinator[SyncResult]):
                 _LOGGER.debug("Importing %d intervals to HA long-term statistics", len(parsed_data.intervals))
                 import_summary = await self.stats_manager.async_import(parsed_data)
                 status = await self._complete_result(parsed_data, target_days, import_summary)
+                await self._async_store_intervals(parsed_data, target_days, status)
                 await self._async_calculate_billing_consumption()
 
                 duration = round(time.time() - start_time, 2)
@@ -1126,6 +1204,7 @@ class CezPndCoordinator(DataUpdateCoordinator[SyncResult]):
 
                 import_summary = await self.stats_manager.async_import(parsed_data)
                 status = await self._complete_result(parsed_data, target_days, import_summary)
+                await self._async_store_intervals(parsed_data, target_days, status)
 
                 duration = round(time.time() - start_time, 2)
                 self.last_sync_time = datetime.now()

@@ -69,6 +69,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # cost points. An incompatible old unit disables cost writes.
         await coordinator.stats_manager.async_migrate_cost_currency_metadata()
 
+        # Quarter-hour sensors read the persistent store from the first state.
+        await coordinator.interval_store.async_load()
+
         # První inicializační refresh - vyvolá ConfigEntryAuthFailed při selhání autentizace (SEC04-05, SEC05-07)
         await coordinator.async_config_entry_first_refresh()
 

@@ -8,6 +8,16 @@ Nativní HACS integrace pro Home Assistant (vyvinuto pro **Home Assistant 2026.1
 
 ![Logo integrace](custom_components/cez_pnd/brand/logo.png)
 
+> **Fork.** Tento repozitář je fork integrace [igracek/HACS_CEZD_PND](https://github.com/igracek/HACS_CEZD_PND) (autor igracek, licence MIT). Navíc ukládá 15minutová data, nabízí službu `cez_pnd.get_intervals`, událost `cez_pnd_intervals_updated` a senzory čtvrthodin (viz [Čtvrthodinová data](#-čtvrthodinová-data)). Verze forku mají příponu `-mh.N`; doména zůstává `cez_pnd`, fork tedy nahrazuje původní instalaci.
+
+## Novinky ve verzi 1.1.11-mh.1 (fork)
+
+- Trvalé úložiště 15minutových intervalů odběru a dodávky (400 dní, přežije restart).
+- Služba `cez_pnd.get_intervals` vrací čtvrthodiny v kWh a průměrném kW s časem začátku v UTC i místním čase, až za dva celé měsíce; dny, které ještě nejsou uložené, stáhne z PND, nebo s `fetch: false` čte jen úložiště.
+- Událost `cez_pnd_intervals_updated` po každém úspěšném stažení.
+- Senzory **Čtvrthodinová spotřeba** a **Čtvrthodinová výroba** s čtvrthodinami posledního dne v atributech.
+- Automatické testy (`pytest`) včetně dnů změny času; v ostatním se chování shoduje s 1.1.11.
+
 ## Novinky ve verzi 1.1.11 (kandidát k vydání)
 
 - [Oprava #9](https://github.com/igracek/HACS_CEZD_PND/issues/9): opakovaný import staršího okna zahrne poslední UTC hodinu i v dotazu na Recorder. Následující součty se posunou jen o skutečnou změnu energie/nákladů, nikoli o poslední hodinu navíc. Již poškozené součty samotná aktualizace neopraví; po kontrole historie je nutné nativně znovu stáhnout rozsah od posledního správného dne až po poslední uložený den.
@@ -200,6 +210,88 @@ uložen v externích dlouhodobých statistikách uvedených výše.
 
 ---
 
+## ⏱️ Čtvrthodinová data
+
+Dlouhodobé statistiky Home Assistantu ukládají jen celé hodiny, PND ale měří po 15 minutách. Integrace proto každou úspěšně staženou čtvrthodinu odběru (+A) a dodávky (−A) ukládá i do vlastního úložiště `.storage/cez_pnd_intervals_<entry_id>`. Úložiště přežije restart a drží posledních 400 dní.
+
+- Den se počítá v čase `Europe/Prague`. Běžný den má 96 čtvrthodin, den přechodu na letní čas 92 a den přechodu na zimní čas 100.
+- Chybějící, neplatná nebo zástupná hodnota z PND je `null`, nikdy 0.
+- Nové stažení přepíše uloženou hodnotu jen platnou hodnotou. Čtvrthodinu, kterou PND tentokrát nevrátil, nechá beze změny.
+
+### Služba `cez_pnd.get_intervals`
+
+Vrací čtvrthodiny z úložiště jako odpověď služby (`response_variable` v automatizaci nebo skriptu, případně „Provést akci“ ve Vývojářských nástrojích). Je určena jen pro správce, protože může spustit stahování z PND.
+
+| Parametr | Popis |
+| :--- | :--- |
+| `ean` | Odběrné místo; nepovinné, je-li nastaveno jediné. |
+| `start_date`, `end_date` | Rozsah dnů (včetně), nejvýše 62 dní, tedy dva celé měsíce. Bez obou dat služba vrátí včerejšek. |
+| `date_range` | Totéž textem `DD.MM.YYYY - DD.MM.YYYY`, stejně jako u `fetch_data`. Nelze kombinovat s daty. |
+| `fetch` | `false` čte jen úložiště, nic nestahuje a odpoví hned. Výchozí `true`. Pro pravidelné čtení z automatizací a jiných integrací používejte `false`. |
+| `refresh` | `true` stáhne z PND znovu všechny dny před dneškem, i když už v úložišti jsou. Výchozí `false`, nelze kombinovat s `fetch: false`. |
+
+S výchozím `fetch: true` služba nejdřív stáhne z PND dny před dneškem, které v úložišti ještě nikdy nebyly. Stahuje souvislý rozsah od prvního do posledního chybějícího dne, nejvýše 61 dní najednou (delší rozsah rozdělí). Stažení probíhá stejně jako u `fetch_data`, takže doplní i hodinové statistiky, a může trvat až 3 minuty. Neúplné dny, typicky včerejšek brzy ráno, dotahuje integrace sama podle svého plánu opakování. Pokud automatické stažení selže, služba vrátí to, co je v úložišti, a chybu uvede v `fetch_error`. Při `refresh: true` chybu vyhodí.
+
+```yaml
+action: cez_pnd.get_intervals
+data:
+  start_date: "2026-12-10"
+  end_date: "2026-12-11"
+response_variable: pnd
+```
+
+Odpověď (zkráceno):
+
+```json
+{
+  "ean": "859182400123456789",
+  "start_date": "2026-12-10",
+  "end_date": "2026-12-11",
+  "timezone": "Europe/Prague",
+  "interval_minutes": 15,
+  "has_production": true,
+  "fetched": false,
+  "fetch_error": null,
+  "days": [
+    {"date": "2026-12-10", "expected": 96, "consumption_count": 96,
+     "production_count": 96, "complete": true,
+     "fetched_at": "2026-12-11T05:00:12+00:00"}
+  ],
+  "intervals": [
+    {"start_utc": "2026-12-09T23:00:00+00:00",
+     "start_local": "2026-12-10T00:00:00+01:00",
+     "consumption_kwh": 0.1234, "consumption_kw": 0.4936,
+     "production_kwh": 0.0, "production_kw": 0.0}
+  ]
+}
+```
+
+- `intervals` obsahuje celou mřížku každého dne v časovém pořadí, včetně neznámých čtvrthodin s `null`.
+- `*_kw` je průměrný výkon za čtvrthodinu (kWh × 4).
+- Odběrné místo bez dodávky (`has_production: false`) má `production_kwh` a `production_kw` vždy `null`.
+- Čtvrthodiny pocházejí ze stejného zpracování jako hodinové statistiky: hodina se čtyřmi platnými čtvrthodinami má v `cez_pnd:<ean>_consumption` `state` rovný jejich součtu (po zaokrouhlení na 4 desetinná místa).
+- `complete` znamená, že všechny čtvrthodiny odběru jsou platné, a má-li místo dodávku (`has_production`), tak i všechny čtvrthodiny dodávky.
+- Den, který ještě nebyl stažen, má `fetched_at: null` a nulové počty.
+
+### Událost `cez_pnd_intervals_updated`
+
+Integrace ji vyšle po každém úspěšném stažení: při denní synchronizaci, při opakování neúplných dnů, po `fetch_data` i po stažení vyvolaném `get_intervals`.
+
+```json
+{"entry_id": "…", "ean": "859182400123456789",
+ "start_date": "2026-12-11", "end_date": "2026-12-11",
+ "interval_count": 96, "consumption_count": 96, "production_count": 96,
+ "complete_dates": ["2026-12-11"], "status": "OK"}
+```
+
+`interval_count` je počet čtvrthodin z tohoto stažení, které mají aspoň jednu platnou hodnotu. `status` má stejný význam jako u synchronizace (`OK`, `PARTIAL`, `INCOMPLETE`). Jiná integrace nebo automatizace může na událost reagovat a pro `start_date`–`end_date` si zavolat `get_intervals`.
+
+### Senzory čtvrthodin
+
+**Čtvrthodinová spotřeba** a **Čtvrthodinová výroba** ukazují poslední den z úložiště, který má v daném směru aspoň jednu platnou hodnotu. Stav je součet platných kWh toho dne. Atributy `date`, `complete`, `expected`, `valid_count`, `fetched_at` a `intervals` (seznam `{"start": "<místní čas ISO>", "kwh": …, "kw": …}`) se po restartu načtou z úložiště. Atribut `intervals` se nezapisuje do databáze Recorderu, aby nerostla. Senzory nemají `state_class`; pro Energy Dashboard dál slouží externí statistiky.
+
+---
+
 ## 🏷️ Přehled poskytovaných entit
 
 Všechny vytvořené entity jsou registrovány pod zařízením **ČEZ Elektroměr (maskovaný EAN)** v HA Device Registry:
@@ -212,6 +304,8 @@ Všechny vytvořené entity jsou registrovány pod zařízením **ČEZ Elektrom�
 | `sensor.cez_pnd_<ean>_interval_production` | Senzor | Součet 15minutových záznamů výroby z posledního načteného období (kWh, diskrétní stav) |
 | `sensor.cez_pnd_<ean>_production_ratio` | Senzor | Poměr pokrytí spotřeby výrobou (%) |
 | `sensor.cez_elektromer_<ean>_spotreba_od_odectu` | Senzor | Spotřeba od nastaveného data odečtu; atributy obsahují VT, NT a počet dní |
+| `sensor.cez_elektromer_<ean>_ctvrthodinova_spotreba` | Senzor | Spotřeba posledního uloženého dne (kWh); atribut `intervals` nese jeho čtvrthodiny (viz [Čtvrthodinová data](#-čtvrthodinová-data)) |
+| `sensor.cez_elektromer_<ean>_ctvrthodinova_vyroba` | Senzor | Dodávka do sítě posledního uloženého dne (kWh); atribut `intervals` nese jeho čtvrthodiny |
 | `sensor.cez_pnd_<ean>_app_version` | Senzor | Verze integrace a portálu PND |
 | `sensor.cez_pnd_<ean>_sync_duration` | Senzor | Doba trvání poslední synchronizace (s) |
 | `binary_sensor.cez_pnd_<ean>_running` | Binární senzor | Indikuje právě probíhající stahování dat |
@@ -255,6 +349,7 @@ logger:
 ## 🛠️ Poskytované služby (Services)
 
 - `cez_pnd.fetch_data`: Spustí okamžité stažení dat. Volitelná kalendářová pole `start_date` a `end_date` umožňují zpětné dočtení historie (max. 60 dní). Starší textový parametr `date_range` zůstává pro existující automatizace, ale nelze jej kombinovat s novými poli.
+- `cez_pnd.get_intervals`: Vrátí 15minutové intervaly odběru a dodávky z trvalého úložiště integrace a dny, které v něm ještě nejsou, nejdřív stáhne z PND. Podrobnosti v části [Čtvrthodinová data](#-čtvrthodinová-data). Pouze pro správce.
 - `cez_pnd.test_export_scenarios`: Bez zápisu do statistik otestuje dostupné varianty exportu (`idDeviceSet + ELM`, jednoznačný `idDeviceSet`, ověřené ELM). Vrací pouze bezpečné stavové kódy. Pokud je nakonfigurováno více odběrných míst, přijímá parametr `ean`.
 - `cez_pnd.recalculate_costs`: Z uložených statistik VT/NT dopočítá náklady podle cenového kalendáře. Vyžaduje `start_date` a `end_date`; výchozí `dry_run: true` nic nezapisuje. Pouze pro správce.
 - `cez_pnd.rebuild_total_costs`: Doplní historický součet nákladových statistik VT a NT. Vyžaduje `start_date` a `end_date`; výchozí `dry_run: true` nic nezapisuje. Pouze pro správce.

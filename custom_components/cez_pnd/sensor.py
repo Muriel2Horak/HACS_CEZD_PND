@@ -17,7 +17,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, mask_ean
+from .coverage import ZONE
 from .coordinator import CezPndCoordinator
+from .intervals import STREAM_CONSUMPTION, STREAM_PRODUCTION, average_kw
 from .models import SyncResult
 
 PND_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
@@ -74,6 +76,28 @@ PND_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
     ),
 )
 
+QUARTER_HOUR_SENSOR_DESCRIPTIONS: tuple[SensorEntityDescription, ...] = (
+    SensorEntityDescription(
+        key="quarter_hour_consumption",
+        name="Čtvrthodinová spotřeba",
+        native_unit_of_measurement="kWh",
+        device_class=SensorDeviceClass.ENERGY,
+        icon="mdi:chart-bar",
+    ),
+    SensorEntityDescription(
+        key="quarter_hour_production",
+        name="Čtvrthodinová výroba",
+        native_unit_of_measurement="kWh",
+        device_class=SensorDeviceClass.ENERGY,
+        icon="mdi:chart-bar",
+    ),
+)
+
+QUARTER_HOUR_STREAMS: dict[str, str] = {
+    "quarter_hour_consumption": STREAM_CONSUMPTION,
+    "quarter_hour_production": STREAM_PRODUCTION,
+}
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -86,10 +110,14 @@ async def async_setup_entry(
         or hass.data[DOMAIN][entry.entry_id]
     )
 
-    entities = [
+    entities: list[SensorEntity] = [
         CezPndSensor(coordinator, entry, description)
         for description in PND_SENSOR_DESCRIPTIONS
     ]
+    entities.extend(
+        CezPndQuarterHourSensor(coordinator, entry, description)
+        for description in QUARTER_HOUR_SENSOR_DESCRIPTIONS
+    )
     async_add_entities(entities)
 
 
@@ -222,3 +250,56 @@ class CezPndSensor(CoordinatorEntity[CezPndCoordinator], SensorEntity):
                 attrs["floor_ratio"] = 0.0
 
         return attrs
+
+
+class CezPndQuarterHourSensor(CezPndSensor):
+    """Latest stored day of 15-minute values, read from the persistent store.
+
+    The state is the day's measured energy; the quarter-hours are attributes
+    kept out of the Recorder so that the database does not grow with them.
+    """
+
+    _unrecorded_attributes = frozenset({"intervals"})
+
+    def _day_view(self) -> Optional[Dict[str, Any]]:
+        """Return the newest stored day that has a value in this stream."""
+        store = self.coordinator.interval_store
+        stream = QUARTER_HOUR_STREAMS[self.entity_description.key]
+        day = store.latest_day(stream)
+        if day is None:
+            return None
+        # Completeness is judged per stream below, not for both streams.
+        return store.day_view(day, has_production=False)
+
+    @property
+    def native_value(self) -> Any:
+        """Return measured energy of the latest stored day."""
+        view = self._day_view()
+        if view is None:
+            return None
+        stream = QUARTER_HOUR_STREAMS[self.entity_description.key]
+        return round(sum(value for value in view[stream] if value is not None), 4)
+
+    @property
+    def extra_state_attributes(self) -> Dict[str, Any]:
+        """Return the day's quarter-hours with local start time, kWh and kW."""
+        view = self._day_view()
+        if view is None:
+            return {}
+        stream = QUARTER_HOUR_STREAMS[self.entity_description.key]
+        values = view[stream]
+        return {
+            "date": view["date"],
+            "complete": sum(value is not None for value in values) == view["expected"],
+            "expected": view["expected"],
+            "valid_count": sum(value is not None for value in values),
+            "fetched_at": view["fetched_at"],
+            "intervals": [
+                {
+                    "start": slot.astimezone(ZONE).isoformat(),
+                    "kwh": value,
+                    "kw": average_kw(value),
+                }
+                for slot, value in zip(view["slots"], values)
+            ],
+        }
